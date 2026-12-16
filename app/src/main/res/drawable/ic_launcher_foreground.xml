@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle inner lens glow -->
+    <path
+        android:fillColor="#3B82F6"
+        android:fillAlpha="0.30"
+        android:pathData="M49,33a16,16 0 1,0 0,32a16,16 0 1,0 0,-32z" />
+    <!-- Outer magnifying lens ring + handle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62.6,59.1l-1.9,-1.9c2.5,-3.3 3.9,-7.4 3.9,-11.8c0,-10.7 -8.7,-19.4 -19.4,-19.4S25.8,34.7 25.8,45.4s8.7,19.4 19.4,19.4c4.4,0 8.5,-1.5 11.8,-3.9l1.9,1.9l11.9,11.9c1.2,1.2 3.1,1.2 4.2,0l0.6,-0.6c1.2,-1.2 1.2,-3.1 0,-4.2L62.6,59.1zM45.2,59.2c-7.6,0 -13.8,-6.2 -13.8,-13.8s6.2,-13.8 13.8,-13.8S59,37.8 59,45.4S52.8,59.2 45.2,59.2z" />
+    <!-- Plus / zoom reticle inside lens -->
+    <path
+        android:fillColor="#93C5FD"
+        android:pathData="M51.2,43.6h-4.2v-4.2h-3.6v4.2h-4.2v3.6h4.2v4.2h3.6v-4.2h4.2z" />
+</vector>

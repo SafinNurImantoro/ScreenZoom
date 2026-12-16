@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App & Accessibility Service -->
+    <string name="app_name">ScreenZoom Overlay</string>
+    <string name="accessibility_service_description">Memperbesar layar secara real-time di atas game dan menampilkan tombol kontrol zoom 1x tanpa membaca teks atau data pribadi Anda.</string>
+
+    <!-- Foreground Notification -->
+    <string name="notif_channel_name">ScreenZoom Aktif</string>
+    <string name="notif_channel_desc">Menjaga overlay ScreenZoom tetap berjalan stabil di atas game</string>
+    <string name="notif_title_running">ScreenZoom Overlay aktif</string>
+    <string name="notif_text_bubble_shown">Floating button tampil di atas layar</string>
+    <string name="notif_text_bubble_hidden">Floating button disembunyikan sementara</string>
+    <string name="notif_action_hide">Sembunyikan</string>
+    <string name="notif_action_show">Tampilkan</string>
+    <string name="notif_action_stop">Stop</string>
+
+    <!-- Main Screen Header -->
+    <string name="main_subtitle">Zoom layar real-time 60fps di atas game</string>
+    <string name="status_ready">Siap Digunakan</string>
+    <string name="status_running">Overlay Aktif</string>
+    <string name="status_needs_permission">Perlu Izin</string>
+
+    <!-- Card 1: Accessibility -->
+    <string name="card_a11y_title">Izin Aksesibilitas (Wajib)</string>
+    <string name="card_a11y_desc">Diperlukan untuk memperbesar tampilan layar secara real-time dan menampilkan tombol zoom melayang di atas game.</string>
+    <string name="btn_open_a11y">Buka Aksesibilitas</string>
+    <string name="chip_active">Aktif</string>
+    <string name="chip_inactive">Belum Aktif</string>
+
+    <!-- Android 13+ Restricted Settings Guide -->
+    <string name="restricted_guide_title">Android 13+ (APK Sideload): Cara Izinkan Restricted Settings</string>
+    <string name="restricted_guide_toggle_show">Lihat panduan</string>
+    <string name="restricted_guide_toggle_hide">Sembunyikan</string>
+    <string name="restricted_guide_step_1">1. Ketuk tombol \"Buka Info Aplikasi\" di bawah.</string>
+    <string name="restricted_guide_step_2">2. Ketuk ikon titik tiga (⋮) di pojok kanan atas layar.</string>
+    <string name="restricted_guide_step_3">3. Pilih \"Izinkan setelan terbatas\" (Allow restricted settings), lalu kembali aktifkan Aksesibilitas.</string>
+    <string name="btn_open_app_info">Buka Info Aplikasi</string>
+
+    <!-- Card 2: Notification -->
+    <string name="card_notif_title">Notifikasi Kontrol Cepat</string>
+    <string name="card_notif_desc">Menampilkan kontrol cepat untuk menyembunyikan, menampilkan, atau menghentikan overlay langsung dari panel notifikasi.</string>
+    <string name="btn_allow_notif">Izinkan Notifikasi</string>
+    <string name="chip_granted">Diizinkan</string>
+    <string name="chip_not_granted">Belum Diizinkan</string>
+
+    <!-- Card 3: Battery Optimization -->
+    <string name="card_battery_title">Optimasi Baterai (Disarankan)</string>
+    <string name="card_battery_desc">Mencegah sistem mematikan overlay secara tiba-tiba saat Anda bermain game berat.</string>
+    <string name="btn_battery_settings">Atur Baterai</string>
+    <string name="chip_unrestricted">Unrestricted</string>
+    <string name="chip_restricted">Terbatas</string>
+
+    <!-- Primary Action -->
+    <string name="btn_start_screenzoom">Mulai ScreenZoom</string>
+    <string name="btn_stop_screenzoom">Hentikan ScreenZoom</string>
+    <string name="cta_hint_need_a11y">Aktifkan Izin Aksesibilitas terlebih dahulu untuk memulai overlay.</string>
+    <string name="cta_hint_ready">Semua izin utama siap. Ketuk tombol di atas untuk menyalakan overlay.</string>
+    <string name="cta_hint_running">Overlay aktif. Gunakan tombol kontrol di layar atau panel notifikasi.</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_app_icon">Ikon ScreenZoom Overlay</string>
+    <string name="cd_status_icon">Ikon status</string>
+</resources>

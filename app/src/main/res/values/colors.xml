@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand & Accent -->
+    <color name="brand_primary">#2563EB</color>
+    <color name="brand_on_primary">#FFFFFF</color>
+    <color name="brand_primary_container">#DBEAFE</color>
+    <color name="brand_on_primary_container">#1E3A8A</color>
+
+    <color name="brand_secondary">#475569</color>
+    <color name="brand_on_secondary">#FFFFFF</color>
+    <color name="brand_secondary_container">#E2E8F0</color>
+    <color name="brand_on_secondary_container">#1E293B</color>
+
+    <!-- Surfaces & Text -->
+    <color name="surface_background">#F8FAFC</color>
+    <color name="surface_card">#FFFFFF</color>
+    <color name="surface_subtle">#F1F5F9</color>
+    <color name="stroke_subtle">#CBD5E1</color>
+
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+
+    <!-- Status Pills -->
+    <color name="status_ok_bg">#DCFCE7</color>
+    <color name="status_ok_fg">#15803D</color>
+    <color name="status_warn_bg">#FEF3C7</color>
+    <color name="status_warn_fg">#B45309</color>
+    <color name="status_active_bg">#DBEAFE</color>
+    <color name="status_active_fg">#1D4ED8</color>
+
+    <!-- Destructive / Stop Action -->
+    <color name="danger_primary">#DC2626</color>
+    <color name="danger_on_primary">#FFFFFF</color>
+
+    <!-- Launcher Icon -->
+    <color name="launcher_bg_start">#1D4ED8</color>
+    <color name="launcher_bg_end">#0F172A</color>
+</resources>
