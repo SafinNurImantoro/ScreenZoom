@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/bubble_container"
+    android:layout_width="48dp"
+    android:layout_height="48dp"
+    android:background="@drawable/bg_floating_bubble_idle">
+
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/iv_bubble_icon"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:layout_gravity="center"
+        android:importantForAccessibility="no"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_zoom_lens"
+        app:tint="@color/overlay_fg_primary" />
+
+    <TextView
+        android:id="@+id/tv_bubble_scale"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:fontFeatureSettings="tnum"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/overlay_default_scale"
+        android:textColor="@color/overlay_fg_primary"
+        android:textSize="12dp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        tools:ignore="SpUsage" />
+
+</FrameLayout>

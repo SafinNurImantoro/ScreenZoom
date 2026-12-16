@@ -60,4 +60,12 @@
     <!-- Content Descriptions -->
     <string name="cd_app_icon">Ikon ScreenZoom Overlay</string>
     <string name="cd_status_icon">Ikon status</string>
+
+    <!-- Overlay Controls -->
+    <string name="cd_floating_bubble">Tombol zoom melayang</string>
+    <string name="cd_floating_bubble_zoomed">Zoom aktif %1$s, ketuk untuk kontrol</string>
+    <string name="cd_zoom_out">Perkecil zoom</string>
+    <string name="cd_zoom_in">Perbesar zoom</string>
+    <string name="cd_zoom_reset">Reset zoom ke 1.0x</string>
+    <string name="overlay_default_scale">1.0x</string>
 </resources>

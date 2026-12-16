@@ -35,4 +35,16 @@
     <!-- Launcher Icon -->
     <color name="launcher_bg_start">#1D4ED8</color>
     <color name="launcher_bg_end">#0F172A</color>
+
+    <!-- Overlay HUD (constant across light/dark mode) -->
+    <color name="overlay_bubble_idle_bg">#CC0F172A</color>
+    <color name="overlay_bubble_idle_stroke">#4DFFFFFF</color>
+    <color name="overlay_bubble_active_bg">#E62563EB</color>
+    <color name="overlay_bubble_active_stroke">#99FFFFFF</color>
+    <color name="overlay_bar_bg">#EB0F172A</color>
+    <color name="overlay_bar_stroke">#3DFFFFFF</color>
+    <color name="overlay_divider">#2EFFFFFF</color>
+    <color name="overlay_ripple">#3DFFFFFF</color>
+    <color name="overlay_fg_primary">#FFFFFF</color>
+    <color name="overlay_reset_tint">#FCA5A5</color>
 </resources>

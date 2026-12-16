@@ -35,10 +35,10 @@
 - [x] Verifikasi `gradlew.bat testDebugUnitTest assembleDebug` lulus 100%
 
 ### Milestone 2 — Core Zoom Engine & Floating Bubble (`TYPE_ACCESSIBILITY_OVERLAY`)
-- [ ] Implementasi `data/ZoomState.kt` & `domain/ZoomMath.kt` (clamp skala/pusat, pan 1:1, *edge snap*)
-- [ ] Implementasi penuh `service/ZoomAccessibilityService.kt` (`MagnificationController` API 26–32 & `MagnificationConfig` API 33+, adaptif Portrait <-> Landscape, auto-reset `1.0x` saat unbind/destroy)
-- [ ] Implementasi `overlay/OverlayController.kt`, `overlay/FloatingBubbleView.kt` (drag, *auto-snap* tepi, *auto-fade* 3 detik), dan `overlay/ZoomControlBarView.kt` (`-`, badge level zoom, `+`, `Reset/Tutup`)
-- [ ] Verifikasi build & unit test `ZoomMathTest` awal
+- [x] Implementasi `data/ZoomState.kt` & `domain/ZoomMath.kt` (clamp skala/pusat, pan 1:1, *edge snap*)
+- [x] Implementasi penuh `service/ZoomAccessibilityService.kt` (`MagnificationController` API 26–32 & `MagnificationConfig` API 33+, adaptif Portrait <-> Landscape, auto-reset `1.0x` saat unbind/destroy)
+- [x] Implementasi `overlay/OverlayController.kt`, `overlay/FloatingBubbleView.kt` (drag, *auto-snap* tepi, *auto-fade* 3 detik), dan `overlay/ZoomControlBarView.kt` (`-`, badge level zoom, `+`, `Reset/Tutup`)
+- [x] Verifikasi build & unit test `ZoomMathTest` awal
 
 ### Milestone 3 — 1-Finger Pan Lock, Pinch-to-Zoom & Gaming Edge-Case Hardening
 - [ ] Implementasi `overlay/PanLockOverlayView.kt` (1-finger smooth pan tanpa animasi lag, 2-finger `ScaleGestureDetector`, double-tap reset `1.0x`, indikator tepi tipis aktif)
