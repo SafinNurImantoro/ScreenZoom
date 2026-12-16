@@ -306,11 +306,11 @@ object ZoomMath {
 
     fun formatScaleLabel(scale: Float): String {
         val safeScale = if (scale.isFinite()) scale else RESET_SCALE
-        val roundedTenths = (safeScale * 10f).roundToInt()
-        val sign = if (roundedTenths < 0) "-" else ""
-        val absTenths = if (roundedTenths < 0) -roundedTenths else roundedTenths
-        val whole = absTenths / 10
-        val frac = absTenths % 10
+        val roundedTenths = (safeScale * 10f).roundToInt().toLong()
+        val sign = if (roundedTenths < 0L) "-" else ""
+        val absTenths = if (roundedTenths < 0L) -roundedTenths else roundedTenths
+        val whole = absTenths / 10L
+        val frac = absTenths % 10L
         return "$sign$whole.${frac}x"
     }
 

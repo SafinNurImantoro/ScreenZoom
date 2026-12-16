@@ -1,5 +1,11 @@
 package com.safin.screenzoom.service
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,5 +84,89 @@ class ServiceBusTest {
         ServiceBus.sendCommand(ServiceCommand.TOGGLE_BUBBLE)
         ServiceBus.sendCommand(ServiceCommand.STOP_OVERLAY)
         assertEquals(4, ServiceCommand.entries.size)
+    }
+
+    @Test
+    fun `emits and collects all ServiceCommand values in FIFO order`(): Unit = runBlocking {
+        val expected = listOf(
+            ServiceCommand.SHOW_BUBBLE,
+            ServiceCommand.HIDE_BUBBLE,
+            ServiceCommand.TOGGLE_BUBBLE,
+            ServiceCommand.STOP_OVERLAY,
+        )
+        val received = mutableListOf<ServiceCommand>()
+
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            ServiceBus.commands.take(expected.size).collect { received.add(it) }
+        }
+
+        expected.forEach { ServiceBus.sendCommand(it) }
+        withTimeout(2_000) { collector.join() }
+
+        assertEquals(expected, received)
+    }
+
+    @Test
+    fun `extra buffer capacity handles 16 burst commands without dropping`(): Unit = runBlocking {
+        val commands = ServiceCommand.entries
+        val burst = List(16) { index -> commands[index % commands.size] }
+        val received = mutableListOf<ServiceCommand>()
+
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            ServiceBus.commands.take(burst.size).collect { received.add(it) }
+        }
+
+        burst.forEach { ServiceBus.sendCommand(it) }
+        withTimeout(2_000) { collector.join() }
+
+        assertEquals(burst, received)
+    }
+
+    @Test
+    fun `commands flow does not replay commands emitted before collector subscribes`(): Unit = runBlocking {
+        ServiceBus.sendCommand(ServiceCommand.SHOW_BUBBLE)
+        ServiceBus.sendCommand(ServiceCommand.HIDE_BUBBLE)
+
+        val received = mutableListOf<ServiceCommand>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            ServiceBus.commands.take(1).collect { received.add(it) }
+        }
+
+        ServiceBus.sendCommand(ServiceCommand.STOP_OVERLAY)
+        withTimeout(2_000) { collector.join() }
+
+        assertEquals(listOf(ServiceCommand.STOP_OVERLAY), received)
+    }
+
+    @Test
+    fun `rapid toggle sequences across all state flags remain independent and observable`(): Unit = runBlocking {
+        val observedOverlay = mutableListOf<Boolean>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            ServiceBus.isOverlayRunning.take(5).collect { observedOverlay.add(it) }
+        }
+
+        for (step in 1..4) {
+            ServiceBus.setOverlayRunning(step % 2 == 1)
+            yield()
+        }
+        withTimeout(2_000) { collector.join() }
+        assertEquals(listOf(false, true, false, true, false), observedOverlay)
+
+        for (i in 0 until 25) {
+            val acc = i % 2 == 0
+            val overlay = i % 3 == 0
+            val desired = i % 5 == 0
+            val visible = i % 7 == 0
+
+            ServiceBus.setAccessibilityConnected(acc)
+            ServiceBus.setOverlayRunning(overlay)
+            ServiceBus.setBubbleDesired(desired)
+            ServiceBus.setBubbleVisible(visible)
+
+            assertEquals(acc, ServiceBus.isAccessibilityConnected.value)
+            assertEquals(overlay, ServiceBus.isOverlayRunning.value)
+            assertEquals(desired, ServiceBus.isBubbleDesired.value)
+            assertEquals(visible, ServiceBus.isBubbleVisible.value)
+        }
     }
 }

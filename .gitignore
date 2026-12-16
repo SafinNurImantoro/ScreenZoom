@@ -14,6 +14,7 @@ local.properties
 # Keystores & signing
 *.jks
 *.keystore
+keystore.properties
 
 # Build artifacts & OS files
 captures/

@@ -223,13 +223,11 @@ class FloatingBubbleView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         fadeHandler.removeCallbacks(fadeRunnable)
         animate().cancel()
-        bubbleContainer.animate().cancel()
         super.onDetachedFromWindow()
     }
 
     private fun setPressedVisual(pressed: Boolean) {
         val targetScale = if (pressed) PRESS_SCALE else 1.0f
-        bubbleContainer.animate().cancel()
         bubbleContainer.scaleX = targetScale
         bubbleContainer.scaleY = targetScale
     }

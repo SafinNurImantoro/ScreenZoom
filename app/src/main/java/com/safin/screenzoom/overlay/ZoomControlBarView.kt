@@ -29,6 +29,7 @@ class ZoomControlBarView @JvmOverloads constructor(
     private val btnPanLock: ImageButton
     private val btnZoomReset: ImageButton
 
+    private var lastScaleLabel: String? = null
     private var lastCanZoomOut: Boolean? = null
     private var lastCanZoomIn: Boolean? = null
     private var lastPanLocked: Boolean? = null
@@ -53,7 +54,8 @@ class ZoomControlBarView @JvmOverloads constructor(
         canZoomIn: Boolean,
         isPanLocked: Boolean = false,
     ) {
-        if (tvZoomLevel.text?.toString() != scaleLabel) {
+        if (lastScaleLabel != scaleLabel) {
+            lastScaleLabel = scaleLabel
             tvZoomLevel.text = scaleLabel
         }
         if (lastCanZoomOut != canZoomOut) {

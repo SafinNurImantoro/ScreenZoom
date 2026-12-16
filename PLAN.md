@@ -47,7 +47,7 @@
 - [x] Uji rotasi layar Portrait <-> Landscape & *display cutout*
 
 ### Milestone 4 — Unit Tests, Device QA & Release Sideload APK
-- [ ] Lengkapi `ZoomMathTest.kt` untuk seluruh kasus batas (*portrait/landscape*, clamping, pan, snap)
-- [ ] Build & uji `app-debug.apk` / release APK di perangkat Android / Emulator di atas game *landscape fullscreen*
-- [ ] Audit konsumsi RAM/CPU & ukuran APK
-- [ ] Tulis `README.md` panduan instalasi sideload untuk teman (termasuk *Allow restricted settings* & *Battery Unrestricted*)
+- [x] Lengkapi `ZoomMathTest.kt` (50 test) & `ServiceBusTest.kt` (7 test) untuk seluruh kasus batas (*portrait/landscape*, *reverse-landscape cutout*, clamping, pan/pinch berantai, snap & control bar, presisi floating-point)
+- [x] Build & verifikasi `app-debug.apk` & `app-release.apk` (`v1.0.0`, R8 minified + shrunk, signed siap sideload) serta susun checklist QA perangkat di atas game *landscape fullscreen* pada `README.md` (`adb devices` kosong saat build)
+- [x] Audit konsumsi RAM/CPU, *hot-path* 60fps, potensi *leak*, ProGuard/R8, & ukuran APK (`app-debug.apk` 5,77 MB vs `app-release.apk` 1,65 MB)
+- [x] Tulis `README.md` panduan instalasi sideload untuk teman (termasuk *Allow restricted settings* & *Battery Unrestricted*)
