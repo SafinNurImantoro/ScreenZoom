@@ -47,4 +47,6 @@
     <color name="overlay_ripple">#3DFFFFFF</color>
     <color name="overlay_fg_primary">#FFFFFF</color>
     <color name="overlay_reset_tint">#FCA5A5</color>
+    <color name="overlay_pan_lock_border">#B33B82F6</color>
+    <color name="overlay_pan_lock_active_bg">#E62563EB</color>
 </resources>

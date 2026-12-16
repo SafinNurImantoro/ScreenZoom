@@ -2,17 +2,26 @@ package com.safin.screenzoom.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.MagnificationConfig
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Region
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Display
+import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import com.safin.screenzoom.data.ZoomState
 import com.safin.screenzoom.domain.ZoomMath
 import com.safin.screenzoom.overlay.OverlayController
@@ -29,11 +38,22 @@ class ZoomAccessibilityService : AccessibilityService() {
     private var serviceScope: CoroutineScope? = null
     private var overlayController: OverlayController? = null
     private var magnificationListener: MagnificationController.OnMagnificationChangedListener? = null
+    private var screenOffReceiver: BroadcastReceiver? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingBoundsRecheck = Runnable {
+        if (isConnected) {
+            handleDisplayOrConfigChange()
+        }
+    }
     private var zoomState: ZoomState = ZoomState()
     private var lastScreenBounds: ScreenBounds? = null
+    private var lastDensityDpi: Int = 0
+    private var lastFontScale: Float = 0f
     private var isConnected: Boolean = false
     private var expectedTargetScale: Float = ZoomMath.RESET_SCALE
     private var expectedTargetZoomed: Boolean = false
+    private var expectedAnimated: Boolean = false
     private var ignoreExternalUntilMs: Long = 0L
 
     private val overlayCallback = object : OverlayController.Callback {
@@ -133,7 +153,49 @@ class ZoomAccessibilityService : AccessibilityService() {
             }
         }
 
+        override fun onPanLockToggleRequested() {
+            if (!isConnected || !zoomState.isZoomed) return
+            val nextLocked = !zoomState.isPanLocked
+            zoomState = zoomState.copy(isPanLocked = nextLocked)
+            val controller = overlayController ?: return
+            controller.updateZoomState(zoomState)
+            if (nextLocked && !controller.isPanLockShown) {
+                zoomState = zoomState.copy(isPanLocked = false)
+                controller.updateZoomState(zoomState)
+            }
+            if (!controller.isBubbleShown) {
+                zoomState = zoomState.copy(isPanLocked = false, isControlBarExpanded = false)
+                ServiceBus.setBubbleDesired(false)
+                ServiceBus.setBubbleVisible(false)
+            }
+        }
+
         override fun onResetZoomRequested() {
+            if (!isConnected) return
+            resetZoomState(animate = true, notifyOverlay = true)
+        }
+
+        override fun onPanLockPan(deltaX: Float, deltaY: Float) {
+            panBy(deltaX, deltaY)
+        }
+
+        override fun onPanLockPinch(
+            scaleFactor: Float,
+            previousFocusX: Float,
+            previousFocusY: Float,
+            currentFocusX: Float,
+            currentFocusY: Float,
+        ) {
+            pinchBy(
+                scaleFactor = scaleFactor,
+                previousFocusX = previousFocusX,
+                previousFocusY = previousFocusY,
+                currentFocusX = currentFocusX,
+                currentFocusY = currentFocusY,
+            )
+        }
+
+        override fun onPanLockDoubleTapReset() {
             if (!isConnected) return
             resetZoomState(animate = true, notifyOverlay = true)
         }
@@ -141,6 +203,8 @@ class ZoomAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        unregisterScreenOffReceiver()
+        unregisterDisplayListener()
         unregisterMagnificationListener()
         overlayController?.destroy()
         overlayController = null
@@ -151,6 +215,8 @@ class ZoomAccessibilityService : AccessibilityService() {
 
         val initialBounds = readCurrentScreenBounds()
         lastScreenBounds = initialBounds
+        lastDensityDpi = resources.configuration.densityDpi
+        lastFontScale = resources.configuration.fontScale
         zoomState = ZoomState(
             centerX = initialBounds.width / 2f,
             centerY = initialBounds.height / 2f,
@@ -159,6 +225,8 @@ class ZoomAccessibilityService : AccessibilityService() {
         )
         overlayController = OverlayController(this, overlayCallback)
         registerMagnificationListener()
+        registerScreenOffReceiver()
+        registerDisplayListener()
         isConnected = true
 
         ServiceBus.setAccessibilityConnected(true)
@@ -170,7 +238,7 @@ class ZoomAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (ServiceBus.isOverlayRunning.value && ServiceBus.isBubbleVisible.value) {
+        if (ServiceBus.isOverlayRunning.value && ServiceBus.isBubbleDesired.value) {
             showBubbleOverlay()
         }
     }
@@ -186,40 +254,13 @@ class ZoomAccessibilityService : AccessibilityService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!isConnected) return
-
-        val newBounds = readCurrentScreenBounds()
-        if (newBounds.width <= 0 || newBounds.height <= 0) return
-        if (newBounds == lastScreenBounds) return
-        lastScreenBounds = newBounds
-
-        if (zoomState.isZoomed) {
-            val remapped = ZoomMath.remapCenterOnRotation(
-                centerX = zoomState.centerX,
-                centerY = zoomState.centerY,
-                oldWidth = zoomState.screenWidth,
-                oldHeight = zoomState.screenHeight,
-                newWidth = newBounds.width,
-                newHeight = newBounds.height,
-                scale = zoomState.scale,
-            )
-            if (applyMagnification(zoomState.scale, remapped.x, remapped.y, animate = false)) {
-                zoomState = zoomState.copy(
-                    centerX = remapped.x,
-                    centerY = remapped.y,
-                    screenWidth = newBounds.width,
-                    screenHeight = newBounds.height,
-                )
-            }
-        } else {
-            zoomState = zoomState.copy(
-                centerX = newBounds.width / 2f,
-                centerY = newBounds.height / 2f,
-                screenWidth = newBounds.width,
-                screenHeight = newBounds.height,
-            )
+        val metricsChanged =
+            newConfig.densityDpi != lastDensityDpi || newConfig.fontScale != lastFontScale
+        if (metricsChanged) {
+            lastDensityDpi = newConfig.densityDpi
+            lastFontScale = newConfig.fontScale
         }
-
-        overlayController?.onScreenBoundsChanged(newBounds, zoomState)
+        handleDisplayOrConfigChange(forceMetricsRefresh = metricsChanged)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -234,51 +275,132 @@ class ZoomAccessibilityService : AccessibilityService() {
 
     internal fun panBy(deltaTouchX: Float, deltaTouchY: Float) {
         if (!isConnected || !zoomState.isZoomed) return
-        val (width, height) = resolveDimensions()
+        val bounds = resolveActiveBounds()
         val nextCenter = ZoomMath.panCenter(
             currentCenterX = zoomState.centerX,
             currentCenterY = zoomState.centerY,
             deltaTouchX = deltaTouchX,
             deltaTouchY = deltaTouchY,
             scale = zoomState.scale,
-            screenWidth = width,
-            screenHeight = height,
+            screenWidth = bounds.width,
+            screenHeight = bounds.height,
         )
-        setZoomDirect(zoomState.scale, nextCenter.x, nextCenter.y, animate = false)
+        setZoomDirectInternal(
+            scale = zoomState.scale,
+            centerX = nextCenter.x,
+            centerY = nextCenter.y,
+            screenWidth = bounds.width,
+            screenHeight = bounds.height,
+            animate = false,
+            alreadyClamped = true,
+        )
+    }
+
+    internal fun pinchBy(
+        scaleFactor: Float,
+        previousFocusX: Float,
+        previousFocusY: Float,
+        currentFocusX: Float,
+        currentFocusY: Float,
+    ) {
+        if (!isConnected || !zoomState.isZoomed) return
+        val bounds = resolveActiveBounds()
+        val transform = ZoomMath.pinchZoom(
+            currentScale = zoomState.scale,
+            currentCenterX = zoomState.centerX,
+            currentCenterY = zoomState.centerY,
+            scaleFactor = scaleFactor,
+            previousFocusX = previousFocusX,
+            previousFocusY = previousFocusY,
+            currentFocusX = currentFocusX,
+            currentFocusY = currentFocusY,
+            screenWidth = bounds.width,
+            screenHeight = bounds.height,
+        )
+        setZoomDirectInternal(
+            scale = transform.scale,
+            centerX = transform.centerX,
+            centerY = transform.centerY,
+            screenWidth = bounds.width,
+            screenHeight = bounds.height,
+            animate = false,
+            alreadyClamped = true,
+        )
     }
 
     internal fun setZoomDirect(scale: Float, centerX: Float, centerY: Float, animate: Boolean) {
         if (!isConnected) return
+        val bounds = resolveActiveBounds()
+        setZoomDirectInternal(
+            scale = scale,
+            centerX = centerX,
+            centerY = centerY,
+            screenWidth = bounds.width,
+            screenHeight = bounds.height,
+            animate = animate,
+            alreadyClamped = false,
+        )
+    }
+
+    private fun setZoomDirectInternal(
+        scale: Float,
+        centerX: Float,
+        centerY: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+        animate: Boolean,
+        alreadyClamped: Boolean,
+    ) {
         if (!scale.isFinite() || scale <= ZoomMath.RESET_SCALE + ZoomMath.SCALE_EPSILON) {
             resetZoomState(animate = animate, notifyOverlay = true)
             return
         }
 
-        val (width, height) = resolveDimensions()
-        val clampedScale = ZoomMath.clampScale(scale)
-        val clampedCenter = ZoomMath.clampCenter(
-            centerX = centerX,
-            centerY = centerY,
-            scale = clampedScale,
-            screenWidth = width,
-            screenHeight = height,
-        )
+        val clampedScale = if (alreadyClamped) scale else ZoomMath.clampScale(scale)
+        val finalCenterX: Float
+        val finalCenterY: Float
+        if (alreadyClamped) {
+            finalCenterX = centerX
+            finalCenterY = centerY
+        } else {
+            val clampedCenter = ZoomMath.clampCenter(
+                centerX = centerX,
+                centerY = centerY,
+                scale = clampedScale,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+            )
+            finalCenterX = clampedCenter.x
+            finalCenterY = clampedCenter.y
+        }
+
         val previous = zoomState
-        if (!applyMagnification(clampedScale, clampedCenter.x, clampedCenter.y, animate)) {
+        val scaleUnchanged = previous.isZoomed &&
+            abs(previous.scale - clampedScale) <= ZoomMath.SCALE_EPSILON
+        if (!applyMagnification(
+                scale = clampedScale,
+                centerX = finalCenterX,
+                centerY = finalCenterY,
+                animate = animate,
+                skipLegacyScaleUpdate = scaleUnchanged,
+            )
+        ) {
             return
         }
 
         zoomState = zoomState.copy(
             isZoomed = true,
             scale = clampedScale,
-            centerX = clampedCenter.x,
-            centerY = clampedCenter.y,
-            screenWidth = width,
-            screenHeight = height,
+            centerX = finalCenterX,
+            centerY = finalCenterY,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
         )
 
-        if (!previous.isZoomed || abs(previous.scale - clampedScale) > ZoomMath.SCALE_EPSILON) {
+        if (!previous.isZoomed) {
             overlayController?.updateZoomState(zoomState)
+        } else if (!scaleUnchanged) {
+            overlayController?.updateScaleFast(zoomState)
         }
     }
 
@@ -291,12 +413,14 @@ class ZoomAccessibilityService : AccessibilityService() {
                 if (isShown) {
                     hideBubbleOverlay()
                 } else {
+                    ServiceBus.setBubbleDesired(true)
                     showBubbleOverlay()
                 }
             }
             ServiceCommand.STOP_OVERLAY -> {
                 resetZoomState(animate = true, notifyOverlay = false)
                 overlayController?.hideBubble()
+                ServiceBus.setBubbleDesired(false)
                 ServiceBus.setBubbleVisible(false)
                 ServiceBus.setOverlayRunning(false)
             }
@@ -320,12 +444,17 @@ class ZoomAccessibilityService : AccessibilityService() {
             )
         }
         val shown = overlayController?.showBubble(bounds, zoomState) == true
+        if (!shown) {
+            zoomState = zoomState.copy(isPanLocked = false, isControlBarExpanded = false)
+            ServiceBus.setBubbleDesired(false)
+        }
         ServiceBus.setBubbleVisible(shown)
     }
 
     private fun hideBubbleOverlay() {
-        zoomState = zoomState.copy(isControlBarExpanded = false)
+        zoomState = zoomState.copy(isControlBarExpanded = false, isPanLocked = false)
         overlayController?.hideBubble()
+        ServiceBus.setBubbleDesired(false)
         ServiceBus.setBubbleVisible(false)
     }
 
@@ -340,6 +469,7 @@ class ZoomAccessibilityService : AccessibilityService() {
             screenWidth = bounds.width,
             screenHeight = bounds.height,
             isControlBarExpanded = false,
+            isPanLocked = false,
         )
         resetMagnification(animate)
         if (notifyOverlay) {
@@ -354,6 +484,7 @@ class ZoomAccessibilityService : AccessibilityService() {
     ) {
         expectedTargetZoomed = targetZoomed
         expectedTargetScale = targetScale
+        expectedAnimated = animate
         ignoreExternalUntilMs = SystemClock.uptimeMillis() +
             if (animate) ANIMATED_SYNC_GUARD_MS else INSTANT_SYNC_GUARD_MS
     }
@@ -363,6 +494,7 @@ class ZoomAccessibilityService : AccessibilityService() {
         centerX: Float,
         centerY: Float,
         animate: Boolean,
+        skipLegacyScaleUpdate: Boolean = false,
     ): Boolean {
         val clampedScale = ZoomMath.clampScale(scale)
         armProgrammaticGuard(
@@ -381,7 +513,14 @@ class ZoomAccessibilityService : AccessibilityService() {
                     animate = animate,
                 )
             } else {
-                applyLegacyMagnification(controller, clampedScale, centerX, centerY, animate)
+                applyLegacyMagnification(
+                    controller = controller,
+                    scale = clampedScale,
+                    centerX = centerX,
+                    centerY = centerY,
+                    animate = animate,
+                    skipScaleUpdate = skipLegacyScaleUpdate,
+                )
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to apply magnification (scale=$clampedScale)", e)
@@ -400,7 +539,11 @@ class ZoomAccessibilityService : AccessibilityService() {
         centerX: Float,
         centerY: Float,
         animate: Boolean,
+        skipScaleUpdate: Boolean,
     ): Boolean {
+        if (skipScaleUpdate) {
+            return controller.setCenter(centerX, centerY, animate)
+        }
         val scaleApplied = controller.setScale(scale, animate)
         if (scaleApplied) {
             controller.setCenter(centerX, centerY, animate)
@@ -478,23 +621,23 @@ class ZoomAccessibilityService : AccessibilityService() {
 
         val now = SystemClock.uptimeMillis()
         if (now < ignoreExternalUntilMs) {
+            if (!expectedAnimated) {
+                // Continuous pan/pinch/rotation frames: never disarm early or rewind centerX/Y.
+                return
+            }
             val reachedExpected = if (!expectedTargetZoomed) {
                 isExternallyReset
             } else {
                 !isExternallyReset && abs(scale - expectedTargetScale) <= SCALE_SYNC_TOLERANCE
             }
-            if (!reachedExpected) {
-                return
-            }
-            ignoreExternalUntilMs = 0L
-            if (expectedTargetZoomed && zoomState.isZoomed && centerX.isFinite() && centerY.isFinite()) {
-                zoomState = zoomState.copy(centerX = centerX, centerY = centerY)
+            if (reachedExpected) {
+                ignoreExternalUntilMs = 0L
             }
             return
         }
 
         if (isExternallyReset) {
-            if (zoomState.isZoomed || zoomState.isControlBarExpanded) {
+            if (zoomState.isZoomed || zoomState.isControlBarExpanded || zoomState.isPanLocked) {
                 val bounds = readCurrentScreenBounds()
                 lastScreenBounds = bounds
                 zoomState = ZoomState(
@@ -505,6 +648,7 @@ class ZoomAccessibilityService : AccessibilityService() {
                     screenWidth = bounds.width,
                     screenHeight = bounds.height,
                     isControlBarExpanded = false,
+                    isPanLocked = false,
                 )
                 overlayController?.updateZoomState(zoomState)
             }
@@ -536,50 +680,206 @@ class ZoomAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun handleDisplayOrConfigChange(forceMetricsRefresh: Boolean = false) {
+        val newBounds = readCurrentScreenBounds()
+        if (newBounds.width <= 0 || newBounds.height <= 0) return
+        val previousBounds = lastScreenBounds
+        if (!forceMetricsRefresh && newBounds == previousBounds) return
+        lastScreenBounds = newBounds
+
+        if (zoomState.isZoomed) {
+            val dimensionsChanged =
+                zoomState.screenWidth != newBounds.width || zoomState.screenHeight != newBounds.height
+            val rotationChanged =
+                previousBounds != null && previousBounds.rotation != newBounds.rotation
+            if (dimensionsChanged || rotationChanged) {
+                val remapped = ZoomMath.remapCenterOnRotation(
+                    centerX = zoomState.centerX,
+                    centerY = zoomState.centerY,
+                    oldWidth = zoomState.screenWidth,
+                    oldHeight = zoomState.screenHeight,
+                    newWidth = newBounds.width,
+                    newHeight = newBounds.height,
+                    scale = zoomState.scale,
+                )
+                applyMagnification(zoomState.scale, remapped.x, remapped.y, animate = false)
+                zoomState = zoomState.copy(
+                    centerX = remapped.x,
+                    centerY = remapped.y,
+                    screenWidth = newBounds.width,
+                    screenHeight = newBounds.height,
+                )
+            }
+        } else {
+            zoomState = zoomState.copy(
+                centerX = newBounds.width / 2f,
+                centerY = newBounds.height / 2f,
+                screenWidth = newBounds.width,
+                screenHeight = newBounds.height,
+            )
+        }
+
+        overlayController?.onScreenBoundsChanged(
+            newBounds = newBounds,
+            currentState = zoomState,
+            metricsChanged = forceMetricsRefresh,
+        )
+    }
+
+    private fun registerScreenOffReceiver() {
+        unregisterScreenOffReceiver()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (
+                    intent?.action == Intent.ACTION_SCREEN_OFF &&
+                    isConnected &&
+                    (zoomState.isZoomed || zoomState.isPanLocked || zoomState.isControlBarExpanded)
+                ) {
+                    resetZoomState(animate = false, notifyOverlay = true)
+                }
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenOffReceiver = receiver
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register ACTION_SCREEN_OFF receiver", e)
+        }
+    }
+
+    private fun unregisterScreenOffReceiver() {
+        val receiver = screenOffReceiver ?: return
+        screenOffReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "ACTION_SCREEN_OFF receiver already unregistered", e)
+        }
+    }
+
+    private fun registerDisplayListener() {
+        unregisterDisplayListener()
+        val displayManager = getSystemService(DisplayManager::class.java) ?: return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+
+            override fun onDisplayRemoved(displayId: Int) = Unit
+
+            override fun onDisplayChanged(displayId: Int) {
+                if (!isConnected || displayId != resolveActiveDisplayId()) return
+                handleDisplayOrConfigChange()
+                mainHandler.removeCallbacks(pendingBoundsRecheck)
+                mainHandler.postDelayed(pendingBoundsRecheck, DISPLAY_CHANGE_RECHECK_DELAY_MS)
+            }
+        }
+        try {
+            displayManager.registerDisplayListener(listener, mainHandler)
+            displayListener = listener
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register DisplayListener", e)
+        }
+    }
+
+    private fun unregisterDisplayListener() {
+        mainHandler.removeCallbacks(pendingBoundsRecheck)
+        val listener = displayListener ?: return
+        displayListener = null
+        val displayManager = getSystemService(DisplayManager::class.java) ?: return
+        try {
+            displayManager.unregisterDisplayListener(listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to unregister DisplayListener", e)
+        }
+    }
+
+    private fun resolveActiveDisplayId(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                display?.displayId?.let { return it }
+            } catch (_: UnsupportedOperationException) {
+                // AccessibilityService context may not be associated with a visual display on some OEMs.
+            }
+        }
+        return Display.DEFAULT_DISPLAY
+    }
+
+    private fun readCurrentDisplayRotation(): Int {
+        val displayManager = getSystemService(DisplayManager::class.java)
+        val activeDisplay = displayManager?.getDisplay(resolveActiveDisplayId())
+            ?: displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        return activeDisplay?.rotation ?: Surface.ROTATION_0
+    }
+
     private fun readCurrentScreenBounds(): ScreenBounds {
+        val rotation = readCurrentDisplayRotation()
         val windowManager = getSystemService(WindowManager::class.java)
         if (windowManager == null) {
             val fallback = resources.displayMetrics
-            return ScreenBounds(width = fallback.widthPixels, height = fallback.heightPixels)
+            return ScreenBounds(
+                width = fallback.widthPixels,
+                height = fallback.heightPixels,
+                rotation = rotation,
+            )
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Api30WindowBoundsHelper.readScreenBounds(windowManager)
+            Api30WindowBoundsHelper.readScreenBounds(windowManager, rotation)
         } else {
-            readLegacyScreenBounds(windowManager)
+            readLegacyScreenBounds(windowManager, rotation)
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun readLegacyScreenBounds(windowManager: WindowManager): ScreenBounds {
+    private fun readLegacyScreenBounds(windowManager: WindowManager, rotation: Int): ScreenBounds {
         val metrics = DisplayMetrics()
-        windowManager.defaultDisplay?.getRealMetrics(metrics)
+        val display = windowManager.defaultDisplay
+        display?.getRealMetrics(metrics)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && display != null) {
+            return Api29CutoutHelper.readBoundsWithCutout(display, metrics, rotation)
+        }
         return ScreenBounds(
             width = metrics.widthPixels,
             height = metrics.heightPixels,
+            rotation = rotation,
         )
     }
 
-    private fun resolveDimensions(): Pair<Int, Int> {
-        if (zoomState.screenWidth > 0 && zoomState.screenHeight > 0) {
-            return zoomState.screenWidth to zoomState.screenHeight
+    private fun resolveActiveBounds(): ScreenBounds {
+        val cached = lastScreenBounds
+        if (cached != null && cached.width > 0 && cached.height > 0) {
+            return cached
         }
         val bounds = readCurrentScreenBounds()
         lastScreenBounds = bounds
-        return bounds.width to bounds.height
+        return bounds
     }
 
     private fun cleanup() {
-        if (!isConnected && serviceScope == null && overlayController == null && magnificationListener == null) {
+        if (
+            !isConnected &&
+            serviceScope == null &&
+            overlayController == null &&
+            magnificationListener == null &&
+            screenOffReceiver == null &&
+            displayListener == null
+        ) {
             return
         }
         isConnected = false
 
+        unregisterScreenOffReceiver()
+        unregisterDisplayListener()
         resetMagnification(animate = false)
         unregisterMagnificationListener()
 
         ignoreExternalUntilMs = 0L
         expectedTargetZoomed = false
         expectedTargetScale = ZoomMath.RESET_SCALE
+        expectedAnimated = false
         lastScreenBounds = null
 
         overlayController?.destroy()
@@ -592,10 +892,11 @@ class ZoomAccessibilityService : AccessibilityService() {
 
         val wasRunning = ServiceBus.isOverlayRunning.value
         ServiceBus.setAccessibilityConnected(false)
+        ServiceBus.setBubbleDesired(false)
         ServiceBus.setOverlayRunning(false)
         ServiceBus.setBubbleVisible(false)
         if (wasRunning) {
-            KeepAliveService.stop(this)
+            stopService(Intent(this, KeepAliveService::class.java))
         }
     }
 
@@ -663,10 +964,31 @@ class ZoomAccessibilityService : AccessibilityService() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private object Api29CutoutHelper {
+
+        fun readBoundsWithCutout(
+            display: Display,
+            metrics: DisplayMetrics,
+            rotation: Int,
+        ): ScreenBounds {
+            val cutout = display.cutout
+            return ScreenBounds(
+                width = metrics.widthPixels,
+                height = metrics.heightPixels,
+                leftInset = cutout?.safeInsetLeft ?: 0,
+                topInset = cutout?.safeInsetTop ?: 0,
+                rightInset = cutout?.safeInsetRight ?: 0,
+                bottomInset = cutout?.safeInsetBottom ?: 0,
+                rotation = rotation,
+            )
+        }
+    }
+
     @RequiresApi(Build.VERSION_CODES.R)
     private object Api30WindowBoundsHelper {
 
-        fun readScreenBounds(windowManager: WindowManager): ScreenBounds {
+        fun readScreenBounds(windowManager: WindowManager, rotation: Int): ScreenBounds {
             val metrics = windowManager.currentWindowMetrics
             val bounds = metrics.bounds
             val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
@@ -679,6 +1001,7 @@ class ZoomAccessibilityService : AccessibilityService() {
                 topInset = insets.top,
                 rightInset = insets.right,
                 bottomInset = insets.bottom,
+                rotation = rotation,
             )
         }
     }
@@ -688,5 +1011,6 @@ class ZoomAccessibilityService : AccessibilityService() {
         private const val SCALE_SYNC_TOLERANCE = 0.02f
         private const val ANIMATED_SYNC_GUARD_MS = 600L
         private const val INSTANT_SYNC_GUARD_MS = 180L
+        private const val DISPLAY_CHANGE_RECHECK_DELAY_MS = 100L
     }
 }

@@ -22,6 +22,9 @@ object ServiceBus {
     private val _isOverlayRunning = MutableStateFlow(false)
     val isOverlayRunning: StateFlow<Boolean> = _isOverlayRunning.asStateFlow()
 
+    private val _isBubbleDesired = MutableStateFlow(false)
+    val isBubbleDesired: StateFlow<Boolean> = _isBubbleDesired.asStateFlow()
+
     private val _isBubbleVisible = MutableStateFlow(false)
     val isBubbleVisible: StateFlow<Boolean> = _isBubbleVisible.asStateFlow()
 
@@ -34,6 +37,10 @@ object ServiceBus {
 
     fun setOverlayRunning(running: Boolean) {
         _isOverlayRunning.value = running
+    }
+
+    fun setBubbleDesired(desired: Boolean) {
+        _isBubbleDesired.value = desired
     }
 
     fun setBubbleVisible(visible: Boolean) {

@@ -10,6 +10,7 @@ import android.os.Build
 import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.Gravity
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -27,6 +28,7 @@ data class ScreenBounds(
     val topInset: Int = 0,
     val rightInset: Int = 0,
     val bottomInset: Int = 0,
+    val rotation: Int = Surface.ROTATION_0,
 )
 
 class OverlayController(
@@ -38,7 +40,17 @@ class OverlayController(
         fun onBubbleTapped()
         fun onZoomInRequested()
         fun onZoomOutRequested()
+        fun onPanLockToggleRequested()
         fun onResetZoomRequested()
+        fun onPanLockPan(deltaX: Float, deltaY: Float)
+        fun onPanLockPinch(
+            scaleFactor: Float,
+            previousFocusX: Float,
+            previousFocusY: Float,
+            currentFocusX: Float,
+            currentFocusY: Float,
+        )
+        fun onPanLockDoubleTapReset()
     }
 
     private val themedContext: Context =
@@ -46,17 +58,21 @@ class OverlayController(
     private val windowManager: WindowManager =
         serviceContext.getSystemService(WindowManager::class.java)
 
-    private val bubbleSizePx: Int = dpToPx(BUBBLE_SIZE_DP)
-    private val edgeMarginPx: Int = dpToPx(EDGE_MARGIN_DP)
-    private val barGapPx: Int = dpToPx(BAR_GAP_DP)
+    private var bubbleSizePx: Int = dpToPx(BUBBLE_SIZE_DP)
+    private var edgeMarginPx: Int = dpToPx(EDGE_MARGIN_DP)
+    private var barGapPx: Int = dpToPx(BAR_GAP_DP)
 
     private var screenBounds: ScreenBounds? = null
     private var latestZoomState: ZoomState = ZoomState()
 
+    private var panLockView: PanLockOverlayView? = null
     private var bubbleView: FloatingBubbleView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var controlBarView: ZoomControlBarView? = null
     private var controlBarParams: WindowManager.LayoutParams? = null
+    private var cachedControlBarWidth: Int = 0
+    private var cachedControlBarHeight: Int = 0
+    private var lastFastScaleTenths: Int = -1
 
     private var lastSnapPosition: SnapPosition? = null
     private var snapAnimator: ValueAnimator? = null
@@ -67,6 +83,9 @@ class OverlayController(
 
     val isBubbleShown: Boolean
         get() = bubbleView != null
+
+    val isPanLockShown: Boolean
+        get() = panLockView != null
 
     private val bubbleListener = object : FloatingBubbleView.Listener {
         override fun onBubbleTap() {
@@ -144,8 +163,38 @@ class OverlayController(
             callback.onZoomInRequested()
         }
 
+        override fun onPanLockToggleClick() {
+            callback.onPanLockToggleRequested()
+        }
+
         override fun onResetClick() {
             callback.onResetZoomRequested()
+        }
+    }
+
+    private val panLockListener = object : PanLockOverlayView.Listener {
+        override fun onPan(deltaX: Float, deltaY: Float) {
+            callback.onPanLockPan(deltaX, deltaY)
+        }
+
+        override fun onPinch(
+            scaleFactor: Float,
+            previousFocusX: Float,
+            previousFocusY: Float,
+            currentFocusX: Float,
+            currentFocusY: Float,
+        ) {
+            callback.onPanLockPinch(
+                scaleFactor = scaleFactor,
+                previousFocusX = previousFocusX,
+                previousFocusY = previousFocusY,
+                currentFocusX = currentFocusX,
+                currentFocusY = currentFocusY,
+            )
+        }
+
+        override fun onDoubleTapReset() {
+            callback.onPanLockDoubleTapReset()
         }
     }
 
@@ -162,30 +211,51 @@ class OverlayController(
         val initialSnap = computeInitialSnapPosition(bounds)
         lastSnapPosition = initialSnap
 
+        var addedPanLock: PanLockOverlayView? = null
+        if (currentState.isZoomed && currentState.isPanLocked) {
+            val newPanLock = PanLockOverlayView(themedContext).apply {
+                listener = panLockListener
+            }
+            if (safeAddView(newPanLock, createPanLockLayoutParams())) {
+                addedPanLock = newPanLock
+            } else {
+                latestZoomState = currentState.copy(isPanLocked = false)
+            }
+        }
+
         val view = FloatingBubbleView(themedContext).apply {
             listener = bubbleListener
             renderZoomState(
-                isZoomed = currentState.isZoomed,
-                scaleLabel = ZoomMath.formatScaleLabel(currentState.scale),
+                isZoomed = latestZoomState.isZoomed,
+                scaleLabel = ZoomMath.formatScaleLabel(latestZoomState.scale),
             )
         }
         val params = createOverlayLayoutParams(initialSnap.x, initialSnap.y)
 
         if (!safeAddView(view, params)) {
+            if (addedPanLock != null) {
+                addedPanLock.listener = null
+                safeRemoveView(addedPanLock)
+            }
             return false
         }
 
+        panLockView = addedPanLock
         bubbleView = view
         bubbleParams = params
-        syncControlBarAndFade(currentState)
+        lastFastScaleTenths = scaleToTenths(latestZoomState.scale)
+        syncControlBarAndFade(latestZoomState, forceReposition = true)
         return true
     }
 
     fun hideBubble() {
         cancelSnapAnimator()
         isDragging = false
+        lastFastScaleTenths = -1
         removeControlBar()
+        removePanLockOverlay()
         bubbleView?.let { view ->
+            view.listener = null
             view.cancelAutoFade()
             safeRemoveView(view)
         }
@@ -195,23 +265,72 @@ class OverlayController(
 
     fun updateZoomState(state: ZoomState) {
         latestZoomState = state
-        val bubble = bubbleView ?: return
-        bubble.renderZoomState(
-            isZoomed = state.isZoomed,
-            scaleLabel = ZoomMath.formatScaleLabel(state.scale),
+        if (bubbleView == null) return
+
+        val shouldShowPanLock = state.isZoomed && state.isPanLocked
+        var zOrderChanged = false
+        if (shouldShowPanLock != (panLockView != null)) {
+            if (shouldShowPanLock) {
+                if (attachPanLockBelowBubble()) {
+                    zOrderChanged = true
+                } else {
+                    latestZoomState = state.copy(isPanLocked = false)
+                }
+            } else {
+                removePanLockOverlay()
+            }
+        }
+
+        val effectiveBubble = bubbleView ?: return
+        val effectiveState = latestZoomState
+        lastFastScaleTenths = scaleToTenths(effectiveState.scale)
+        effectiveBubble.renderZoomState(
+            isZoomed = effectiveState.isZoomed,
+            scaleLabel = ZoomMath.formatScaleLabel(effectiveState.scale),
         )
         if (isDragging || snapAnimator?.isRunning == true) {
-            bubble.cancelAutoFade()
+            effectiveBubble.cancelAutoFade()
             return
         }
-        syncControlBarAndFade(state)
+        syncControlBarAndFade(effectiveState, forceReposition = zOrderChanged)
     }
 
-    fun onScreenBoundsChanged(newBounds: ScreenBounds, currentState: ZoomState) {
+    fun updateScaleFast(state: ZoomState) {
+        latestZoomState = state
+        val bubble = bubbleView ?: return
+        val tenths = scaleToTenths(state.scale)
+        if (tenths == lastFastScaleTenths) {
+            return
+        }
+        lastFastScaleTenths = tenths
+        val label = ZoomMath.formatScaleLabel(state.scale)
+        bubble.renderZoomState(
+            isZoomed = state.isZoomed,
+            scaleLabel = label,
+        )
+        controlBarView?.renderState(
+            scaleLabel = label,
+            canZoomOut = state.canZoomOut,
+            canZoomIn = state.canZoomIn,
+            isPanLocked = state.isPanLocked,
+        )
+    }
+
+    fun onScreenBoundsChanged(
+        newBounds: ScreenBounds,
+        currentState: ZoomState,
+        metricsChanged: Boolean = false,
+    ) {
         val oldBounds = screenBounds
         screenBounds = newBounds
         latestZoomState = currentState
         cancelSnapAnimator()
+        panLockView?.resetGestureState()
+        panLockView?.invalidate()
+
+        if (metricsChanged) {
+            refreshMetrics()
+        }
 
         val oldHeight = oldBounds?.height?.takeIf { it > 0 } ?: newBounds.height
         val currentY = bubbleParams?.y
@@ -235,12 +354,10 @@ class OverlayController(
         )
         lastSnapPosition = remapped
 
-        if (isDragging) {
-            isDragging = false
-            bubbleView?.cancelDrag()
-            dragPosX = remapped.x.toFloat()
-            dragPosY = remapped.y.toFloat()
-        }
+        isDragging = false
+        bubbleView?.cancelDrag()
+        dragPosX = remapped.x.toFloat()
+        dragPosY = remapped.y.toFloat()
 
         val bubble = bubbleView ?: return
         val params = bubbleParams ?: return
@@ -248,11 +365,12 @@ class OverlayController(
         params.y = remapped.y
         safeUpdateViewLayout(bubble, params)
 
+        lastFastScaleTenths = scaleToTenths(currentState.scale)
         bubble.renderZoomState(
             isZoomed = currentState.isZoomed,
             scaleLabel = ZoomMath.formatScaleLabel(currentState.scale),
         )
-        syncControlBarAndFade(currentState)
+        syncControlBarAndFade(currentState, forceReposition = true)
     }
 
     fun destroy() {
@@ -260,6 +378,9 @@ class OverlayController(
         hideBubble()
         lastSnapPosition = null
         screenBounds = null
+        cachedControlBarWidth = 0
+        cachedControlBarHeight = 0
+        lastFastScaleTenths = -1
     }
 
     private fun computeInitialSnapPosition(bounds: ScreenBounds): SnapPosition {
@@ -344,18 +465,18 @@ class OverlayController(
         snapAnimator = null
     }
 
-    private fun syncControlBarAndFade(state: ZoomState) {
+    private fun syncControlBarAndFade(state: ZoomState, forceReposition: Boolean = false) {
         val bubble = bubbleView ?: return
         if (state.isControlBarExpanded) {
-            showOrUpdateControlBar(state)
+            showOrUpdateControlBar(state, forceReposition = forceReposition)
             bubble.wakeUpAndScheduleFade(allowFade = false)
         } else {
             removeControlBar()
-            bubble.wakeUpAndScheduleFade(allowFade = true)
+            bubble.wakeUpAndScheduleFade(allowFade = !state.isPanLocked)
         }
     }
 
-    private fun showOrUpdateControlBar(state: ZoomState) {
+    private fun showOrUpdateControlBar(state: ZoomState, forceReposition: Boolean) {
         val bParams = bubbleParams ?: return
         val bounds = screenBounds ?: return
 
@@ -368,51 +489,138 @@ class OverlayController(
             scaleLabel = ZoomMath.formatScaleLabel(state.scale),
             canZoomOut = state.canZoomOut,
             canZoomIn = state.canZoomIn,
+            isPanLocked = state.isPanLocked,
         )
 
-        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        bar.measure(unspecified, unspecified)
-        val barWidth = bar.measuredWidth
-        val barHeight = bar.measuredHeight
+        if (existingBar != null && !forceReposition) {
+            return
+        }
+
+        if (cachedControlBarWidth <= 0 || cachedControlBarHeight <= 0) {
+            val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            bar.measure(unspecified, unspecified)
+            cachedControlBarWidth = bar.measuredWidth
+            cachedControlBarHeight = bar.measuredHeight
+        }
 
         val isLeftEdge = lastSnapPosition?.isLeftEdge
             ?: (bParams.x + bubbleSizePx / 2 < bounds.width / 2)
 
-        val rawX = if (isLeftEdge) {
-            bParams.x + bubbleSizePx + barGapPx
-        } else {
-            bParams.x - barGapPx - barWidth
-        }
-        val rawY = bParams.y + (bubbleSizePx - barHeight) / 2
-
-        val minX = bounds.leftInset + edgeMarginPx
-        val maxX = max(minX, bounds.width - bounds.rightInset - barWidth - edgeMarginPx)
-        val clampedX = rawX.coerceIn(minX, maxX)
-
-        val minY = bounds.topInset + edgeMarginPx
-        val maxY = max(minY, bounds.height - bounds.bottomInset - barHeight - edgeMarginPx)
-        val clampedY = rawY.coerceIn(minY, maxY)
+        val position = ZoomMath.computeControlBarPosition(
+            bubbleX = bParams.x,
+            bubbleY = bParams.y,
+            bubbleWidth = bubbleSizePx,
+            bubbleHeight = bubbleSizePx,
+            isLeftEdge = isLeftEdge,
+            barWidth = cachedControlBarWidth,
+            barHeight = cachedControlBarHeight,
+            barGapPx = barGapPx,
+            screenWidth = bounds.width,
+            screenHeight = bounds.height,
+            marginPx = edgeMarginPx,
+            leftInsetPx = bounds.leftInset,
+            topInsetPx = bounds.topInset,
+            rightInsetPx = bounds.rightInset,
+            bottomInsetPx = bounds.bottomInset,
+        )
 
         if (existingBar == null) {
-            val params = createOverlayLayoutParams(clampedX, clampedY)
+            val params = createOverlayLayoutParams(position.x, position.y)
             if (safeAddView(bar, params)) {
                 controlBarView = bar
                 controlBarParams = params
             }
         } else {
             val cParams = controlBarParams ?: return
-            if (cParams.x != clampedX || cParams.y != clampedY) {
-                cParams.x = clampedX
-                cParams.y = clampedY
+            if (cParams.x != position.x || cParams.y != position.y) {
+                cParams.x = position.x
+                cParams.y = position.y
                 safeUpdateViewLayout(bar, cParams)
             }
         }
     }
 
+    private fun attachPanLockBelowBubble(): Boolean {
+        if (isDestroyed) return false
+        val bubble = bubbleView ?: return false
+        val bParams = bubbleParams ?: return false
+
+        val newPanLock = PanLockOverlayView(themedContext).apply {
+            listener = panLockListener
+        }
+        if (!safeAddView(newPanLock, createPanLockLayoutParams())) {
+            newPanLock.listener = null
+            return false
+        }
+
+        // Keep strict z-order: PanLock (bottom) < Bubble (middle) < ControlBar (top).
+        removeControlBar()
+        bubble.cancelAutoFade()
+        safeRemoveView(bubble)
+        if (!safeAddView(bubble, bParams)) {
+            newPanLock.listener = null
+            safeRemoveView(newPanLock)
+            bubbleView = null
+            bubbleParams = null
+            return false
+        }
+
+        panLockView = newPanLock
+        return true
+    }
+
+    private fun removePanLockOverlay() {
+        panLockView?.let { view ->
+            view.resetGestureState()
+            view.listener = null
+            safeRemoveView(view)
+        }
+        panLockView = null
+    }
+
     private fun removeControlBar() {
-        controlBarView?.let { safeRemoveView(it) }
+        controlBarView?.let { bar ->
+            bar.listener = null
+            safeRemoveView(bar)
+        }
         controlBarView = null
         controlBarParams = null
+    }
+
+    private fun refreshMetrics() {
+        bubbleSizePx = dpToPx(BUBBLE_SIZE_DP)
+        edgeMarginPx = dpToPx(EDGE_MARGIN_DP)
+        barGapPx = dpToPx(BAR_GAP_DP)
+        cachedControlBarWidth = 0
+        cachedControlBarHeight = 0
+    }
+
+    private fun scaleToTenths(scale: Float): Int {
+        val safeScale = if (scale.isFinite()) scale else ZoomMath.RESET_SCALE
+        return (safeScale * 10f).roundToInt()
+    }
+
+    @SuppressLint("RtlHardcoded")
+    private fun createPanLockLayoutParams(): WindowManager.LayoutParams {
+        return WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+            }
+        }
     }
 
     @SuppressLint("RtlHardcoded")

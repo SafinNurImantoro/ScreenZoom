@@ -50,6 +50,8 @@ class FloatingBubbleView @JvmOverloads constructor(
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var ignoreUntilNextDown: Boolean = false
     private var allowAutoFade: Boolean = true
+    private var lastIsZoomed: Boolean? = null
+    private var lastScaleLabel: String? = null
 
     init {
         LayoutInflater.from(context).inflate(R.layout.overlay_floating_bubble, this, true)
@@ -86,20 +88,33 @@ class FloatingBubbleView @JvmOverloads constructor(
     }
 
     fun cancelDrag() {
+        val hadActivePointer = activePointerId != MotionEvent.INVALID_POINTER_ID
         isDragging = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
-        ignoreUntilNextDown = true
+        ignoreUntilNextDown = hadActivePointer
         isPressed = false
         setPressedVisual(pressed = false)
     }
 
     fun renderZoomState(isZoomed: Boolean, scaleLabel: String) {
+        val zoomedChanged = lastIsZoomed != isZoomed
+        val labelChanged = lastScaleLabel != scaleLabel
+        if (!zoomedChanged && (!isZoomed || !labelChanged)) {
+            return
+        }
+        lastIsZoomed = isZoomed
+        lastScaleLabel = scaleLabel
+
         if (isZoomed) {
-            bubbleContainer.setBackgroundResource(R.drawable.bg_floating_bubble_active)
-            bubbleIcon.visibility = View.GONE
-            bubbleScaleText.visibility = View.VISIBLE
-            bubbleScaleText.text = scaleLabel
-            contentDescription = context.getString(R.string.cd_floating_bubble_zoomed, scaleLabel)
+            if (zoomedChanged) {
+                bubbleContainer.setBackgroundResource(R.drawable.bg_floating_bubble_active)
+                bubbleIcon.visibility = View.GONE
+                bubbleScaleText.visibility = View.VISIBLE
+            }
+            if (zoomedChanged || labelChanged) {
+                bubbleScaleText.text = scaleLabel
+                contentDescription = context.getString(R.string.cd_floating_bubble_zoomed, scaleLabel)
+            }
         } else {
             bubbleContainer.setBackgroundResource(R.drawable.bg_floating_bubble_idle)
             bubbleIcon.visibility = View.VISIBLE

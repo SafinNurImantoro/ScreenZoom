@@ -41,10 +41,10 @@
 - [x] Verifikasi build & unit test `ZoomMathTest` awal
 
 ### Milestone 3 — 1-Finger Pan Lock, Pinch-to-Zoom & Gaming Edge-Case Hardening
-- [ ] Implementasi `overlay/PanLockOverlayView.kt` (1-finger smooth pan tanpa animasi lag, 2-finger `ScaleGestureDetector`, double-tap reset `1.0x`, indikator tepi tipis aktif)
-- [ ] Sinkronisasi penuh tombol notifikasi `KeepAliveService` (*Show/Hide Bubble* & *Stop*) <-> `OverlayController`
-- [ ] BroadcastReceiver `ACTION_SCREEN_OFF` untuk auto-reset zoom saat layar mati
-- [ ] Uji rotasi layar Portrait <-> Landscape & *display cutout*
+- [x] Implementasi `overlay/PanLockOverlayView.kt` (1-finger smooth pan tanpa animasi lag, 2-finger `ScaleGestureDetector`, double-tap reset `1.0x`, indikator tepi tipis aktif)
+- [x] Sinkronisasi penuh tombol notifikasi `KeepAliveService` (*Show/Hide Bubble* & *Stop*) <-> `OverlayController`
+- [x] BroadcastReceiver `ACTION_SCREEN_OFF` untuk auto-reset zoom saat layar mati
+- [x] Uji rotasi layar Portrait <-> Landscape & *display cutout*
 
 ### Milestone 4 — Unit Tests, Device QA & Release Sideload APK
 - [ ] Lengkapi `ZoomMathTest.kt` untuk seluruh kasus batas (*portrait/landscape*, clamping, pan, snap)

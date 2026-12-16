@@ -67,5 +67,8 @@
     <string name="cd_zoom_out">Perkecil zoom</string>
     <string name="cd_zoom_in">Perbesar zoom</string>
     <string name="cd_zoom_reset">Reset zoom ke 1.0x</string>
+    <string name="cd_pan_lock_enable">Aktifkan kunci geser satu jari</string>
+    <string name="cd_pan_lock_disable">Matikan kunci geser satu jari</string>
+    <string name="cd_pan_lock_overlay">Mode kunci geser dan cubit untuk zoom aktif, ketuk dua kali untuk reset</string>
     <string name="overlay_default_scale">1.0x</string>
 </resources>

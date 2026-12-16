@@ -1,8 +1,9 @@
 package com.safin.screenzoom.domain
 
+import com.safin.screenzoom.data.ControlBarPosition
 import com.safin.screenzoom.data.ScreenPoint
 import com.safin.screenzoom.data.SnapPosition
-import java.util.Locale
+import com.safin.screenzoom.data.ZoomTransform
 import kotlin.math.round
 import kotlin.math.roundToInt
 
@@ -93,6 +94,56 @@ object ZoomMath {
         val targetX = safeCenterX - (safeDx / scale)
         val targetY = safeCenterY - (safeDy / scale)
         return clampCenter(targetX, targetY, scale, screenWidth, screenHeight)
+    }
+
+    fun pinchZoom(
+        currentScale: Float,
+        currentCenterX: Float,
+        currentCenterY: Float,
+        scaleFactor: Float,
+        previousFocusX: Float,
+        previousFocusY: Float,
+        currentFocusX: Float,
+        currentFocusY: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+    ): ZoomTransform {
+        val safeCurrentScale = if (!currentScale.isFinite() || currentScale <= 0f) {
+            DEFAULT_ENTRY_SCALE
+        } else {
+            currentScale
+        }
+        val oldScale = clampScale(safeCurrentScale)
+        if (screenWidth <= 0 || screenHeight <= 0) {
+            return ZoomTransform(scale = oldScale, centerX = 0f, centerY = 0f)
+        }
+
+        val safeFactor = if (!scaleFactor.isFinite() || scaleFactor <= 0f) 1f else scaleFactor
+        val newScale = clampScale(oldScale * safeFactor)
+
+        val halfW = screenWidth / 2f
+        val halfH = screenHeight / 2f
+        val cx = if (currentCenterX.isFinite()) currentCenterX else halfW
+        val cy = if (currentCenterY.isFinite()) currentCenterY else halfH
+        val prevFx = if (previousFocusX.isFinite()) previousFocusX else halfW
+        val prevFy = if (previousFocusY.isFinite()) previousFocusY else halfH
+        val currFx = if (currentFocusX.isFinite()) currentFocusX else halfW
+        val currFy = if (currentFocusY.isFinite()) currentFocusY else halfH
+
+        val targetCenterX = cx + (prevFx - halfW) / oldScale - (currFx - halfW) / newScale
+        val targetCenterY = cy + (prevFy - halfH) / oldScale - (currFy - halfH) / newScale
+        val clamped = clampCenter(
+            centerX = targetCenterX,
+            centerY = targetCenterY,
+            scale = newScale,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+        )
+        return ZoomTransform(
+            scale = newScale,
+            centerX = clamped.x,
+            centerY = clamped.y,
+        )
     }
 
     fun remapCenterOnRotation(
@@ -205,9 +256,62 @@ object ZoomMath {
         )
     }
 
+    fun computeControlBarPosition(
+        bubbleX: Int,
+        bubbleY: Int,
+        bubbleWidth: Int,
+        bubbleHeight: Int,
+        isLeftEdge: Boolean,
+        barWidth: Int,
+        barHeight: Int,
+        barGapPx: Int,
+        screenWidth: Int,
+        screenHeight: Int,
+        marginPx: Int,
+        leftInsetPx: Int = 0,
+        topInsetPx: Int = 0,
+        rightInsetPx: Int = 0,
+        bottomInsetPx: Int = 0,
+    ): ControlBarPosition {
+        val safeBubbleW = bubbleWidth.coerceAtLeast(0)
+        val safeBubbleH = bubbleHeight.coerceAtLeast(0)
+        val safeBarW = barWidth.coerceAtLeast(0)
+        val safeBarH = barHeight.coerceAtLeast(0)
+        val safeGap = barGapPx.coerceAtLeast(0)
+        val safeMargin = marginPx.coerceAtLeast(0)
+        val safeLeft = leftInsetPx.coerceAtLeast(0)
+        val safeTop = topInsetPx.coerceAtLeast(0)
+        val safeRight = rightInsetPx.coerceAtLeast(0)
+        val safeBottom = bottomInsetPx.coerceAtLeast(0)
+        val safeScreenW = screenWidth.coerceAtLeast(0)
+        val safeScreenH = screenHeight.coerceAtLeast(0)
+
+        val rawX = if (isLeftEdge) {
+            bubbleX + safeBubbleW + safeGap
+        } else {
+            bubbleX - safeGap - safeBarW
+        }
+        val rawY = bubbleY + (safeBubbleH - safeBarH) / 2
+
+        val minX = safeLeft + safeMargin
+        val maxX = (safeScreenW - safeRight - safeBarW - safeMargin).coerceAtLeast(minX)
+        val minY = safeTop + safeMargin
+        val maxY = (safeScreenH - safeBottom - safeBarH - safeMargin).coerceAtLeast(minY)
+
+        return ControlBarPosition(
+            x = rawX.coerceIn(minX, maxX),
+            y = rawY.coerceIn(minY, maxY),
+        )
+    }
+
     fun formatScaleLabel(scale: Float): String {
         val safeScale = if (scale.isFinite()) scale else RESET_SCALE
-        return String.format(Locale.US, "%.1fx", safeScale)
+        val roundedTenths = (safeScale * 10f).roundToInt()
+        val sign = if (roundedTenths < 0) "-" else ""
+        val absTenths = if (roundedTenths < 0) -roundedTenths else roundedTenths
+        val whole = absTenths / 10
+        val frac = absTenths % 10
+        return "$sign$whole.${frac}x"
     }
 
     private fun roundToTwoDecimals(value: Float): Float {

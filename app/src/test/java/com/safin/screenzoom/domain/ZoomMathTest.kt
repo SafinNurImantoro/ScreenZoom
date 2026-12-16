@@ -1,8 +1,10 @@
 package com.safin.screenzoom.domain
 
+import com.safin.screenzoom.data.ControlBarPosition
 import com.safin.screenzoom.data.ScreenPoint
 import com.safin.screenzoom.data.SnapPosition
 import com.safin.screenzoom.data.ZoomState
+import com.safin.screenzoom.data.ZoomTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -231,6 +233,338 @@ class ZoomMathTest {
         assertEquals(ScreenPoint(540f, 1200f), result)
     }
 
+    // --- pinchZoom ---
+
+    @Test
+    fun pinchZoom_atScreenCenter_scalesWhileKeepingCenterFixed() {
+        val centered = ZoomMath.pinchZoom(
+            currentScale = 2.0f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 1.5f,
+            previousFocusX = 540f,
+            previousFocusY = 1200f,
+            currentFocusX = 540f,
+            currentFocusY = 1200f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(3.0f, centered.scale, delta)
+        assertEquals(540f, centered.centerX, delta)
+        assertEquals(1200f, centered.centerY, delta)
+
+        val offCenterViewport = ZoomMath.pinchZoom(
+            currentScale = 2.0f,
+            currentCenterX = 600f,
+            currentCenterY = 1000f,
+            scaleFactor = 1.5f,
+            previousFocusX = 540f,
+            previousFocusY = 1200f,
+            currentFocusX = 540f,
+            currentFocusY = 1200f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(3.0f, offCenterViewport.scale, delta)
+        assertEquals(600f, offCenterViewport.centerX, delta)
+        assertEquals(1000f, offCenterViewport.centerY, delta)
+    }
+
+    @Test
+    fun pinchZoom_offCenterFocalPoint_keepsWorldPointUnderFocusStationary() {
+        val screenWidth = 1080
+        val screenHeight = 2400
+        val halfW = screenWidth / 2f
+        val halfH = screenHeight / 2f
+        val focusX = 340f
+        val focusY = 800f
+        val startScale = 2.0f
+        val startCenterX = 540f
+        val startCenterY = 1200f
+
+        val worldXBefore = startCenterX + (focusX - halfW) / startScale
+        val worldYBefore = startCenterY + (focusY - halfH) / startScale
+
+        val zoomedIn = ZoomMath.pinchZoom(
+            currentScale = startScale,
+            currentCenterX = startCenterX,
+            currentCenterY = startCenterY,
+            scaleFactor = 2.0f,
+            previousFocusX = focusX,
+            previousFocusY = focusY,
+            currentFocusX = focusX,
+            currentFocusY = focusY,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+        )
+        assertEquals(4.0f, zoomedIn.scale, delta)
+        assertEquals(490f, zoomedIn.centerX, delta)
+        assertEquals(1100f, zoomedIn.centerY, delta)
+
+        val worldXAfterIn = zoomedIn.centerX + (focusX - halfW) / zoomedIn.scale
+        val worldYAfterIn = zoomedIn.centerY + (focusY - halfH) / zoomedIn.scale
+        assertEquals(worldXBefore, worldXAfterIn, delta)
+        assertEquals(worldYBefore, worldYAfterIn, delta)
+
+        val zoomedBackOut = ZoomMath.pinchZoom(
+            currentScale = zoomedIn.scale,
+            currentCenterX = zoomedIn.centerX,
+            currentCenterY = zoomedIn.centerY,
+            scaleFactor = 0.5f,
+            previousFocusX = focusX,
+            previousFocusY = focusY,
+            currentFocusX = focusX,
+            currentFocusY = focusY,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+        )
+        assertEquals(2.0f, zoomedBackOut.scale, delta)
+        assertEquals(startCenterX, zoomedBackOut.centerX, delta)
+        assertEquals(startCenterY, zoomedBackOut.centerY, delta)
+    }
+
+    @Test
+    fun pinchZoom_simultaneousPinchAndFocalPan_shiftsCenterAccurately() {
+        val result = ZoomMath.pinchZoom(
+            currentScale = 2.0f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 1.25f,
+            previousFocusX = 440f,
+            previousFocusY = 1000f,
+            currentFocusX = 640f,
+            currentFocusY = 1300f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(2.5f, result.scale, delta)
+        assertEquals(450f, result.centerX, delta)
+        assertEquals(1060f, result.centerY, delta)
+
+        // World point under previousFocus (490, 1100) must now lie under currentFocus
+        assertEquals(490f, result.centerX + (640f - 540f) / result.scale, delta)
+        assertEquals(1100f, result.centerY + (1300f - 1200f) / result.scale, delta)
+
+        // Pure two-finger pan (scaleFactor = 1.0f) matches panCenter semantics
+        val purePan = ZoomMath.pinchZoom(
+            currentScale = 2.0f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 1.0f,
+            previousFocusX = 440f,
+            previousFocusY = 1000f,
+            currentFocusX = 640f,
+            currentFocusY = 1400f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(2.0f, purePan.scale, delta)
+        assertEquals(440f, purePan.centerX, delta)
+        assertEquals(1000f, purePan.centerY, delta)
+    }
+
+    @Test
+    fun pinchZoom_scaleClamping_staysWithinMinAndMaxBounds() {
+        val belowMin = ZoomMath.pinchZoom(
+            currentScale = 1.8f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 0.5f,
+            previousFocusX = 540f,
+            previousFocusY = 1200f,
+            currentFocusX = 540f,
+            currentFocusY = 1200f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(ZoomMath.MIN_ZOOM_SCALE, belowMin.scale, delta)
+
+        val aboveMax = ZoomMath.pinchZoom(
+            currentScale = 4.0f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 2.0f,
+            previousFocusX = 540f,
+            previousFocusY = 1200f,
+            currentFocusX = 540f,
+            currentFocusY = 1200f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(ZoomMath.MAX_ZOOM_SCALE, aboveMax.scale, delta)
+
+        // When already saturated at MAX_ZOOM_SCALE, stationary off-center focus does not drift center
+        val saturatedMax = ZoomMath.pinchZoom(
+            currentScale = ZoomMath.MAX_ZOOM_SCALE,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 1.5f,
+            previousFocusX = 200f,
+            previousFocusY = 400f,
+            currentFocusX = 200f,
+            currentFocusY = 400f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(ZoomMath.MAX_ZOOM_SCALE, saturatedMax.scale, delta)
+        assertEquals(540f, saturatedMax.centerX, delta)
+        assertEquals(1200f, saturatedMax.centerY, delta)
+    }
+
+    @Test
+    fun pinchZoom_outOfBoundsFocalZoom_clampsToViewportEdgesInPortraitAndLandscape() {
+        // Portrait 1080x2400: 4.0x -> 2.0x (valid bounds X=[270..810], Y=[600..1800])
+        val portraitTopLeft = ZoomMath.pinchZoom(
+            currentScale = 4.0f,
+            currentCenterX = 135f,
+            currentCenterY = 300f,
+            scaleFactor = 0.5f,
+            previousFocusX = 1080f,
+            previousFocusY = 2400f,
+            currentFocusX = 1080f,
+            currentFocusY = 2400f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(2.0f, portraitTopLeft.scale, delta)
+        assertEquals(270f, portraitTopLeft.centerX, delta)
+        assertEquals(600f, portraitTopLeft.centerY, delta)
+
+        val portraitBottomRight = ZoomMath.pinchZoom(
+            currentScale = 4.0f,
+            currentCenterX = 945f,
+            currentCenterY = 2100f,
+            scaleFactor = 0.5f,
+            previousFocusX = 0f,
+            previousFocusY = 0f,
+            currentFocusX = 0f,
+            currentFocusY = 0f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(2.0f, portraitBottomRight.scale, delta)
+        assertEquals(810f, portraitBottomRight.centerX, delta)
+        assertEquals(1800f, portraitBottomRight.centerY, delta)
+
+        // Landscape 2400x1080: 4.0x -> 2.0x (valid bounds X=[600..1800], Y=[270..810])
+        val landscapeTopLeft = ZoomMath.pinchZoom(
+            currentScale = 4.0f,
+            currentCenterX = 300f,
+            currentCenterY = 135f,
+            scaleFactor = 0.5f,
+            previousFocusX = 2400f,
+            previousFocusY = 1080f,
+            currentFocusX = 2400f,
+            currentFocusY = 1080f,
+            screenWidth = 2400,
+            screenHeight = 1080,
+        )
+        assertEquals(2.0f, landscapeTopLeft.scale, delta)
+        assertEquals(600f, landscapeTopLeft.centerX, delta)
+        assertEquals(270f, landscapeTopLeft.centerY, delta)
+
+        val landscapeBottomRight = ZoomMath.pinchZoom(
+            currentScale = 4.0f,
+            currentCenterX = 2100f,
+            currentCenterY = 945f,
+            scaleFactor = 0.5f,
+            previousFocusX = 0f,
+            previousFocusY = 0f,
+            currentFocusX = 0f,
+            currentFocusY = 0f,
+            screenWidth = 2400,
+            screenHeight = 1080,
+        )
+        assertEquals(2.0f, landscapeBottomRight.scale, delta)
+        assertEquals(1800f, landscapeBottomRight.centerX, delta)
+        assertEquals(810f, landscapeBottomRight.centerY, delta)
+    }
+
+    @Test
+    fun pinchZoom_nonFiniteOrNonPositiveInputs_returnsSafeFiniteTransform() {
+        val nanScaleFactor = ZoomMath.pinchZoom(
+            currentScale = 2.5f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = Float.NaN,
+            previousFocusX = 400f,
+            previousFocusY = 900f,
+            currentFocusX = 400f,
+            currentFocusY = 900f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(2.5f, nanScaleFactor.scale, delta)
+        assertEquals(540f, nanScaleFactor.centerX, delta)
+        assertEquals(1200f, nanScaleFactor.centerY, delta)
+
+        val negativeScaleFactor = ZoomMath.pinchZoom(
+            currentScale = 2.5f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = -1.5f,
+            previousFocusX = 540f,
+            previousFocusY = 1200f,
+            currentFocusX = 540f,
+            currentFocusY = 1200f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertEquals(2.5f, negativeScaleFactor.scale, delta)
+        assertEquals(540f, negativeScaleFactor.centerX, delta)
+        assertEquals(1200f, negativeScaleFactor.centerY, delta)
+
+        val zeroScaleFactor = ZoomMath.pinchZoom(
+            currentScale = Float.NaN,
+            currentCenterX = Float.NaN,
+            currentCenterY = Float.NEGATIVE_INFINITY,
+            scaleFactor = 0f,
+            previousFocusX = Float.NaN,
+            previousFocusY = Float.POSITIVE_INFINITY,
+            currentFocusX = Float.NEGATIVE_INFINITY,
+            currentFocusY = Float.NaN,
+            screenWidth = 1080,
+            screenHeight = 2400,
+        )
+        assertTrue(zeroScaleFactor.scale.isFinite())
+        assertTrue(zeroScaleFactor.centerX.isFinite())
+        assertTrue(zeroScaleFactor.centerY.isFinite())
+        assertEquals(ZoomMath.DEFAULT_ENTRY_SCALE, zeroScaleFactor.scale, delta)
+        assertEquals(540f, zeroScaleFactor.centerX, delta)
+        assertEquals(1200f, zeroScaleFactor.centerY, delta)
+
+        val zeroDimensions = ZoomMath.pinchZoom(
+            currentScale = 2.5f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 1.2f,
+            previousFocusX = 540f,
+            previousFocusY = 1200f,
+            currentFocusX = 540f,
+            currentFocusY = 1200f,
+            screenWidth = 0,
+            screenHeight = 2400,
+        )
+        assertEquals(ZoomTransform(scale = 2.5f, centerX = 0f, centerY = 0f), zeroDimensions)
+
+        val negativeDimensions = ZoomMath.pinchZoom(
+            currentScale = -2.0f,
+            currentCenterX = 540f,
+            currentCenterY = 1200f,
+            scaleFactor = 1.2f,
+            previousFocusX = 540f,
+            previousFocusY = 1200f,
+            currentFocusX = 540f,
+            currentFocusY = 1200f,
+            screenWidth = -1080,
+            screenHeight = -2400,
+        )
+        assertEquals(
+            ZoomTransform(scale = ZoomMath.DEFAULT_ENTRY_SCALE, centerX = 0f, centerY = 0f),
+            negativeDimensions,
+        )
+    }
+
     // --- remapCenterOnRotation ---
 
     @Test
@@ -404,6 +738,215 @@ class ZoomMathTest {
         )
     }
 
+    // --- computeControlBarPosition ---
+
+    @Test
+    fun computeControlBarPosition_leftEdgeBubble_placesBarToRightVerticallyCentered() {
+        val pos = ZoomMath.computeControlBarPosition(
+            bubbleX = 24,
+            bubbleY = 1000,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = true,
+            barWidth = 420,
+            barHeight = 140,
+            barGapPx = 16,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            marginPx = 24,
+        )
+        assertEquals(ControlBarPosition(x = 160, y = 990), pos)
+    }
+
+    @Test
+    fun computeControlBarPosition_rightEdgeBubble_placesBarToLeftVerticallyCentered() {
+        val pos = ZoomMath.computeControlBarPosition(
+            bubbleX = 936,
+            bubbleY = 1000,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = false,
+            barWidth = 420,
+            barHeight = 140,
+            barGapPx = 16,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            marginPx = 24,
+        )
+        assertEquals(ControlBarPosition(x = 500, y = 990), pos)
+    }
+
+    @Test
+    fun computeControlBarPosition_landscapeCutoutsLeftAndRight_keepsBarInsideSafeBounds() {
+        // Landscape 90°: display cutout on left (leftInsetPx = 96, rightInsetPx = 0)
+        // Safe horizontal range for bar: minX = 120, maxX = 2400 - 420 - 24 = 1956
+        val landscape90LeftBubble = ZoomMath.computeControlBarPosition(
+            bubbleX = 120,
+            bubbleY = 480,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = true,
+            barWidth = 420,
+            barHeight = 140,
+            barGapPx = 16,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            marginPx = 24,
+            leftInsetPx = 96,
+            rightInsetPx = 0,
+        )
+        assertEquals(ControlBarPosition(x = 256, y = 470), landscape90LeftBubble)
+        assertTrue(landscape90LeftBubble.x >= 96 + 24)
+
+        val landscape90ClampedLeft = ZoomMath.computeControlBarPosition(
+            bubbleX = 300,
+            bubbleY = 480,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = false,
+            barWidth = 420,
+            barHeight = 140,
+            barGapPx = 16,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            marginPx = 24,
+            leftInsetPx = 96,
+            rightInsetPx = 0,
+        )
+        assertEquals(ControlBarPosition(x = 120, y = 470), landscape90ClampedLeft)
+
+        // Reverse-Landscape 270°: display cutout on right (leftInsetPx = 0, rightInsetPx = 96)
+        // Safe horizontal range for bar: minX = 24, maxX = 2400 - 96 - 420 - 24 = 1860
+        val reverseLandscape270RightBubble = ZoomMath.computeControlBarPosition(
+            bubbleX = 2160,
+            bubbleY = 480,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = false,
+            barWidth = 420,
+            barHeight = 140,
+            barGapPx = 16,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            marginPx = 24,
+            leftInsetPx = 0,
+            rightInsetPx = 96,
+        )
+        assertEquals(ControlBarPosition(x = 1724, y = 470), reverseLandscape270RightBubble)
+        assertTrue(reverseLandscape270RightBubble.x + 420 <= 2400 - 96 - 24)
+
+        val reverseLandscape270ClampedRight = ZoomMath.computeControlBarPosition(
+            bubbleX = 1900,
+            bubbleY = 480,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = true,
+            barWidth = 420,
+            barHeight = 140,
+            barGapPx = 16,
+            screenWidth = 2400,
+            screenHeight = 1080,
+            marginPx = 24,
+            leftInsetPx = 0,
+            rightInsetPx = 96,
+        )
+        assertEquals(ControlBarPosition(x = 1860, y = 470), reverseLandscape270ClampedRight)
+    }
+
+    @Test
+    fun computeControlBarPosition_topAndBottomEdges_clampsWithinVerticalInsetsAndMargin() {
+        // minY = 88 + 24 = 112, maxY = 2400 - 72 - 160 - 24 = 2144
+        val topClamped = ZoomMath.computeControlBarPosition(
+            bubbleX = 24,
+            bubbleY = 112,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = true,
+            barWidth = 400,
+            barHeight = 160,
+            barGapPx = 16,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            marginPx = 24,
+            topInsetPx = 88,
+            bottomInsetPx = 72,
+        )
+        assertEquals(ControlBarPosition(x = 160, y = 112), topClamped)
+
+        val bottomClamped = ZoomMath.computeControlBarPosition(
+            bubbleX = 24,
+            bubbleY = 2184,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = true,
+            barWidth = 400,
+            barHeight = 160,
+            barGapPx = 16,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            marginPx = 24,
+            topInsetPx = 88,
+            bottomInsetPx = 72,
+        )
+        assertEquals(ControlBarPosition(x = 160, y = 2144), bottomClamped)
+    }
+
+    @Test
+    fun computeControlBarPosition_narrowScreen_clampsWithinMinAndMaxX() {
+        // screenWidth = 540, insets = 10/10, margin = 20, barWidth = 420 => minX = 30, maxX = 90
+        val narrowLeftEdge = ZoomMath.computeControlBarPosition(
+            bubbleX = 30,
+            bubbleY = 400,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = true,
+            barWidth = 420,
+            barHeight = 120,
+            barGapPx = 16,
+            screenWidth = 540,
+            screenHeight = 1000,
+            marginPx = 20,
+            leftInsetPx = 10,
+            rightInsetPx = 10,
+        )
+        assertEquals(ControlBarPosition(x = 90, y = 400), narrowLeftEdge)
+
+        val narrowRightEdge = ZoomMath.computeControlBarPosition(
+            bubbleX = 390,
+            bubbleY = 400,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = false,
+            barWidth = 420,
+            barHeight = 120,
+            barGapPx = 16,
+            screenWidth = 540,
+            screenHeight = 1000,
+            marginPx = 20,
+            leftInsetPx = 10,
+            rightInsetPx = 10,
+        )
+        assertEquals(ControlBarPosition(x = 30, y = 400), narrowRightEdge)
+
+        // Ultra-narrow screen where bar exceeds usable width still safely clamps to minX = 30
+        val ultraNarrow = ZoomMath.computeControlBarPosition(
+            bubbleX = 30,
+            bubbleY = 400,
+            bubbleWidth = 120,
+            bubbleHeight = 120,
+            isLeftEdge = true,
+            barWidth = 420,
+            barHeight = 120,
+            barGapPx = 16,
+            screenWidth = 320,
+            screenHeight = 1000,
+            marginPx = 20,
+            leftInsetPx = 10,
+            rightInsetPx = 10,
+        )
+        assertEquals(ControlBarPosition(x = 30, y = 400), ultraNarrow)
+    }
+
     // --- formatScaleLabel ---
 
     @Test
@@ -440,5 +983,32 @@ class ZoomMathTest {
         val maxZoomState = ZoomState(isZoomed = true, scale = 5.0f)
         assertFalse(maxZoomState.canZoomIn)
         assertTrue(maxZoomState.canZoomOut)
+    }
+
+    @Test
+    fun zoomState_isPanLockedDefaultsFalseAndPreservesZoomCapabilityFlags() {
+        val defaultState = ZoomState()
+        assertFalse(defaultState.isPanLocked)
+        assertFalse(defaultState.isControlBarExpanded)
+
+        val lockedUnzoomed = ZoomState(isZoomed = false, scale = 1.0f, isPanLocked = true)
+        assertTrue(lockedUnzoomed.isPanLocked)
+        assertTrue(lockedUnzoomed.canZoomIn)
+        assertFalse(lockedUnzoomed.canZoomOut)
+
+        val lockedAtMin = ZoomState(isZoomed = true, scale = 1.5f, isPanLocked = true)
+        assertTrue(lockedAtMin.isPanLocked)
+        assertTrue(lockedAtMin.canZoomIn)
+        assertFalse(lockedAtMin.canZoomOut)
+
+        val lockedMid = ZoomState(isZoomed = true, scale = 2.5f, isPanLocked = true)
+        assertTrue(lockedMid.isPanLocked)
+        assertTrue(lockedMid.canZoomIn)
+        assertTrue(lockedMid.canZoomOut)
+
+        val lockedAtMax = ZoomState(isZoomed = true, scale = 5.0f, isPanLocked = true)
+        assertTrue(lockedAtMax.isPanLocked)
+        assertFalse(lockedAtMax.canZoomIn)
+        assertTrue(lockedAtMax.canZoomOut)
     }
 }

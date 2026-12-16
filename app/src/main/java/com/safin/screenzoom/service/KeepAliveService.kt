@@ -9,23 +9,64 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.safin.screenzoom.R
 import com.safin.screenzoom.ScreenZoomApp
 import com.safin.screenzoom.ui.MainActivity
+import com.safin.screenzoom.ui.PermissionHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class KeepAliveService : Service() {
 
+    private var serviceScope: CoroutineScope? = null
     private var isForegroundStarted = false
+    private var isStopping = false
+    private var lastNotifiedBubbleVisible: Boolean? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        isStopping = false
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        serviceScope = scope
+
+        scope.launch {
+            ServiceBus.isBubbleVisible.collect { visible ->
+                if (isForegroundStarted && !isStopping && lastNotifiedBubbleVisible != visible) {
+                    updateNotification(visible)
+                }
+            }
+        }
+
+        scope.launch {
+            ServiceBus.isOverlayRunning.collect { running ->
+                if (isForegroundStarted && !isStopping && !running) {
+                    stopForegroundAndSelf()
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START, null -> handleStart()
-            ACTION_TOGGLE_BUBBLE -> handleToggleBubble()
+            ACTION_START, null -> {
+                if (!handleStart()) {
+                    return START_NOT_STICKY
+                }
+            }
+            ACTION_TOGGLE_BUBBLE -> {
+                if (!handleToggleBubble()) {
+                    return START_NOT_STICKY
+                }
+            }
             ACTION_STOP -> {
                 handleStop()
                 return START_NOT_STICKY
@@ -40,32 +81,89 @@ class KeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        serviceScope?.cancel()
+        serviceScope = null
+        if (!isStopping && ServiceBus.isOverlayRunning.value) {
+            ServiceBus.setOverlayRunning(false)
+            ServiceBus.setBubbleDesired(false)
+            ServiceBus.setBubbleVisible(false)
+            ServiceBus.sendCommand(ServiceCommand.STOP_OVERLAY)
+        }
         isForegroundStarted = false
-        ServiceBus.setOverlayRunning(false)
+        lastNotifiedBubbleVisible = null
         super.onDestroy()
     }
 
-    private fun handleStart() {
+    private fun handleStart(): Boolean {
+        if (!PermissionHelper.isAccessibilityServiceEnabled(this)) {
+            if (!isForegroundStarted) {
+                startInForeground(bubbleVisible = false)
+            }
+            ServiceBus.setOverlayRunning(false)
+            stopForegroundAndSelf()
+            return false
+        }
+        isStopping = false
         ServiceBus.setOverlayRunning(true)
-        ServiceBus.setBubbleVisible(true)
-        startInForeground(bubbleVisible = true)
+        ServiceBus.setBubbleDesired(true)
+        startInForeground(bubbleVisible = ServiceBus.isBubbleVisible.value)
         ServiceBus.sendCommand(ServiceCommand.SHOW_BUBBLE)
+        return true
     }
 
-    private fun handleToggleBubble() {
-        val nextVisible = !ServiceBus.isBubbleVisible.value
-        ServiceBus.setBubbleVisible(nextVisible)
+    private fun handleToggleBubble(): Boolean {
+        if (!PermissionHelper.isAccessibilityServiceEnabled(this)) {
+            ServiceBus.setOverlayRunning(false)
+            stopForegroundAndSelf()
+            return false
+        }
+        isStopping = false
+        if (!ServiceBus.isOverlayRunning.value) {
+            ServiceBus.setOverlayRunning(true)
+        }
+        if (!isForegroundStarted) {
+            startInForeground(bubbleVisible = ServiceBus.isBubbleVisible.value)
+        }
+
+        val nextDesired = !ServiceBus.isBubbleVisible.value
+        ServiceBus.setBubbleDesired(nextDesired)
+
+        if (!ServiceBus.isAccessibilityConnected.value) {
+            ServiceBus.setBubbleVisible(false)
+            if (lastNotifiedBubbleVisible != false) {
+                updateNotification(false)
+            }
+            return true
+        }
+
         ServiceBus.sendCommand(
-            if (nextVisible) ServiceCommand.SHOW_BUBBLE else ServiceCommand.HIDE_BUBBLE,
+            if (nextDesired) ServiceCommand.SHOW_BUBBLE else ServiceCommand.HIDE_BUBBLE,
         )
-        updateNotification(nextVisible)
+        val actualVisible = ServiceBus.isBubbleVisible.value
+        if (lastNotifiedBubbleVisible != actualVisible) {
+            updateNotification(actualVisible)
+        }
+        return true
     }
 
     private fun handleStop() {
+        isStopping = true
         ServiceBus.setOverlayRunning(false)
+        ServiceBus.setBubbleDesired(false)
         ServiceBus.setBubbleVisible(false)
         ServiceBus.sendCommand(ServiceCommand.STOP_OVERLAY)
         isForegroundStarted = false
+        lastNotifiedBubbleVisible = null
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun stopForegroundAndSelf() {
+        isStopping = true
+        ServiceBus.setBubbleDesired(false)
+        ServiceBus.setBubbleVisible(false)
+        isForegroundStarted = false
+        lastNotifiedBubbleVisible = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -84,6 +182,7 @@ class KeepAliveService : Service() {
             foregroundServiceType,
         )
         isForegroundStarted = true
+        lastNotifiedBubbleVisible = bubbleVisible
     }
 
     private fun updateNotification(bubbleVisible: Boolean) {
@@ -91,8 +190,13 @@ class KeepAliveService : Service() {
             startInForeground(bubbleVisible)
             return
         }
-        val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager?.notify(NOTIFICATION_ID, buildNotification(bubbleVisible))
+        val notificationManager = getSystemService(NotificationManager::class.java) ?: return
+        try {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(bubbleVisible))
+            lastNotifiedBubbleVisible = bubbleVisible
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to update notification; POST_NOTIFICATIONS permission missing", e)
+        }
     }
 
     private fun buildNotification(bubbleVisible: Boolean): Notification {
@@ -153,6 +257,7 @@ class KeepAliveService : Service() {
     }
 
     companion object {
+        private const val TAG = "KeepAliveService"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "com.safin.screenzoom.action.START"
         const val ACTION_TOGGLE_BUBBLE = "com.safin.screenzoom.action.TOGGLE_BUBBLE"
@@ -177,6 +282,7 @@ class KeepAliveService : Service() {
                 context.startService(intent)
             } catch (_: IllegalStateException) {
                 ServiceBus.setOverlayRunning(false)
+                ServiceBus.setBubbleDesired(false)
                 ServiceBus.setBubbleVisible(false)
                 ServiceBus.sendCommand(ServiceCommand.STOP_OVERLAY)
                 context.stopService(Intent(context, KeepAliveService::class.java))
